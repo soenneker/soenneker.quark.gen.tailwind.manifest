@@ -15,9 +15,9 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.0" />
-        <PackageReference Include="Soenneker.Quark.Builders" Version="11.0.388" Condition="'$(UseLocalQuarkBuildersProject)' != 'true'" />
+        <PackageReference Include="Soenneker.Quark.Builders" Version="11.0.390" Condition="'$(UseLocalQuarkBuildersProject)' != 'true'" />
         <ProjectReference Include="../../../soenneker.quark.builders/src/Soenneker.Quark.Builders/Soenneker.Quark.Builders.csproj" Condition="'$(UseLocalQuarkBuildersProject)' == 'true'" />
-        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.997" />
+        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.998" />
     </ItemGroup>
     <ItemGroup>
     </ItemGroup>
@@ -28,6 +28,6 @@
         </ItemGroup>
     </Target>
     <ItemGroup>
-        <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2815" />
+        <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2817" />
     </ItemGroup>
 </Project>
