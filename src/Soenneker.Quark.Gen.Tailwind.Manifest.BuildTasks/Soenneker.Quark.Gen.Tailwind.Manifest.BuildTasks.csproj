@@ -17,7 +17,7 @@
         <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.0" />
         <PackageReference Include="Soenneker.Quark.Builders" Version="11.0.396" Condition="'$(UseLocalQuarkBuildersProject)' != 'true'" />
         <ProjectReference Include="../../../soenneker.quark.builders/src/Soenneker.Quark.Builders/Soenneker.Quark.Builders.csproj" Condition="'$(UseLocalQuarkBuildersProject)' == 'true'" />
-        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1001" />
+        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1002" />
     </ItemGroup>
     <ItemGroup>
     </ItemGroup>
