@@ -43,13 +43,14 @@ internal static class ProjectFileEnumerator
         StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         // Filter before creating full paths, and reuse attributes supplied by the directory scan.
+        var excluded = _excludedDirectoryNames.GetAlternateLookup<ReadOnlySpan<char>>();
         bool Include(ref FileSystemEntry entry)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (entry.IsDirectory)
             {
                 if ((entry.Attributes & FileAttributes.ReparsePoint) == 0 &&
-                    !_excludedDirectoryNames.GetAlternateLookup<ReadOnlySpan<char>>().Contains(entry.FileName) &&
+                    !excluded.Contains(entry.FileName) &&
                     !entry.FileName.StartsWith(".codex", StringComparison.OrdinalIgnoreCase))
                     pendingDirectories.Push(entry.ToFullPath());
 
@@ -65,6 +66,7 @@ internal static class ProjectFileEnumerator
             return false;
         }
 
+        FileSystemEnumerable<T>.FindPredicate include = Include;
         while (pendingDirectories.Count > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -73,7 +75,7 @@ internal static class ProjectFileEnumerator
             {
                 var entries = new FileSystemEnumerable<T>(pendingDirectories.Pop(), transform, _options)
                 {
-                    ShouldIncludePredicate = Include
+                    ShouldIncludePredicate = include
                 };
                 enumerator = entries.GetEnumerator();
             }

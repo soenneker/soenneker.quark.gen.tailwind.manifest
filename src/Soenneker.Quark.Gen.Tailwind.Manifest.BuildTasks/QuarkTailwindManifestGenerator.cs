@@ -1,4 +1,3 @@
-using Soenneker.Utils.Json;
 using Microsoft.Extensions.Logging;
 using Soenneker.Extensions.String;
 using Soenneker.Extensions.Task;
@@ -140,7 +139,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         var uniqueLines = new HashSet<string>(StringComparer.Ordinal);
         var totalFilesScanned = 0;
         var fluentClasses = 0;
-        Dictionary<string, Type> runtimeRoots = CollectRuntimeFluentRoots();
+        Dictionary<string, Type> runtimeRoots = RuntimeRoots.Value;
 
         const int batchSize = 8;
         var pendingReads = new Task<string?>[batchSize];
@@ -150,17 +149,17 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         async ValueTask ProcessPending()
         {
             // Bound retained source text and overlap reads while preserving processing order.
-            string?[] texts = await Task.WhenAll(pendingReads.AsSpan(0, pendingCount).ToArray()).NoSync();
             for (var index = 0; index < pendingCount; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string? text = texts[index];
+                string? text = await pendingReads[index].NoSync();
                 if (text is null)
                     continue;
                 (string file, bool isRazor) = pendingFiles[index];
                 AddFluentInvocationClasses(file, text, runtimeRoots, uniqueLines, ref fluentClasses);
             }
             Array.Clear(pendingReads, 0, pendingCount);
+            Array.Clear(pendingFiles, 0, pendingCount);
             pendingCount = 0;
         }
 
@@ -186,7 +185,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         {
             // Observe all in-flight reads even when enumeration or parsing fails.
             if (pendingCount != 0)
-                await Task.WhenAll(pendingReads.AsSpan(0, pendingCount).ToArray()).NoSync();
+                await Task.WhenAll(new ReadOnlySpan<Task>(pendingReads, 0, pendingCount)).NoSync();
         }
 
         var final = new List<string>(uniqueLines);
@@ -339,6 +338,20 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         return null;
     }
 
+    private async ValueTask<JsonDocument> ReadAssets(string path, CancellationToken token)
+    {
+        await using FileStream stream = _fileUtil.OpenRead(path, log: false);
+        // Preserve legacy text files with a UTF-16 or UTF-32 byte order mark.
+        int first = stream.ReadByte();
+        stream.Position = 0;
+        if (first is 0xff or 0xfe or 0)
+        {
+            using var reader = new StreamReader(stream);
+            return JsonDocument.Parse(await reader.ReadToEndAsync(token).NoSync());
+        }
+        return await JsonDocument.ParseAsync(stream, cancellationToken: token).NoSync();
+    }
+
     private async Task<string?> TryResolveSuiteManifestFromPackages(string projectDir, CancellationToken cancellationToken)
     {
         string assetsPath = Path.Combine(projectDir, "obj", "project.assets.json");
@@ -351,11 +364,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
 
         try
         {
-            string assetsJson = await _fileUtil.Read(assetsPath, log: false, cancellationToken)
-                                               .NoSync();
-
-            using JsonDocument document = JsonUtil.Deserialize(assetsJson, AotJsonContext.Default.JsonDocument)
-                ?? throw new JsonException("The project assets JSON is empty.");
+            using JsonDocument document = await ReadAssets(assetsPath, cancellationToken).NoSync();
 
             if (!document.RootElement.TryGetProperty("libraries", out JsonElement libraries) ||
                 !document.RootElement.TryGetProperty("packageFolders", out JsonElement packageFolders))
@@ -363,29 +372,16 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
                 return null;
             }
 
-            string[] suiteLibraries = libraries.EnumerateObject()
-                                             .Select(property => property.Name)
-                                             .Where(name => name.StartsWith(_suitePackageId + "/", StringComparison.OrdinalIgnoreCase))
-                                             .ToArray();
-
-            if (suiteLibraries.Length == 0)
-                return null;
-
-            string[] folders = packageFolders.EnumerateObject()
-                                             .Select(property => property.Name.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-                                             .ToArray();
-
-            foreach (string library in suiteLibraries)
+            foreach (JsonProperty library in libraries.EnumerateObject())
             {
-                int separatorIndex = library.IndexOf('/');
-
-                if (separatorIndex < 0 || separatorIndex == library.Length - 1)
+                string name = library.Name;
+                if (!name.StartsWith(_suitePackageId + "/", StringComparison.OrdinalIgnoreCase) || name.Length == _suitePackageId.Length + 1)
                     continue;
 
-                string version = library.Substring(separatorIndex + 1);
-
-                foreach (string folder in folders)
+                string version = name[(_suitePackageId.Length + 1)..];
+                foreach (JsonProperty packageFolder in packageFolders.EnumerateObject())
                 {
+                    string folder = packageFolder.Name.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                     string packageManifestPath = Path.Combine(folder, _suitePackageId, version, _tailwindDirName, _suiteManifestFileName);
 
                     if (await _fileUtil.Exists(packageManifestPath, cancellationToken)
@@ -448,21 +444,15 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         HashSet<string> uniqueLines, ref int count)
     {
         var classNames = new HashSet<string>(StringComparer.Ordinal);
-
+        List<string>? classes = null;
         foreach ((string root, List<ChainSegment> segments, int start) in EnumerateFluentChains(text, runtimeRoots))
         {
             WarnForNonLiteralTokens(file, text, root, segments, start, runtimeRoots, Console.Out);
-
-            List<string>? classes = null;
-
-            if (!TryEvaluateRuntimeChain(runtimeRoots, root, segments, out classes, out _))
+            if (!TryEvaluateRuntimeChain(runtimeRoots, root, segments, ref classes, out _))
                 continue;
 
             foreach (string className in classes!)
-            {
-                if (className.HasContent())
-                    classNames.Add(className);
-            }
+                classNames.Add(className);
         }
 
         if (classNames.Count == 0)
@@ -485,18 +475,14 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
                 ParseQuotedTokenLiteral(segment.Args[0]) is not null)
                 continue;
 
-            int line = 1;
-
-            for (var i = 0; i < start; i++)
-            {
-                if (text[i] == '\n')
-                    line++;
-            }
+            int line = 1 + text.AsSpan(0, start).Count('\n');
 
             string expression = segment.Args[0].Trim().Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
             warningWriter.WriteLine($"{file}({line},1): warning QTW001: Tailwind class was not generated because Token({expression}) is not a string literal. Use a literal token or a static Tailwind class backed by CSS variables.");
         }
     }
+
+    private static readonly Lazy<Dictionary<string, Type>> RuntimeRoots = new(CollectRuntimeFluentRoots);
 
     private static Dictionary<string, Type> CollectRuntimeFluentRoots()
     {
@@ -514,10 +500,10 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         return result;
     }
 
-    private static bool TryEvaluateRuntimeChain(Dictionary<string, Type> runtimeRoots, string root, List<ChainSegment> segments, out List<string>? classes,
+    private static bool TryEvaluateRuntimeChain(Dictionary<string, Type> runtimeRoots, string root, List<ChainSegment> segments, ref List<string>? classes,
         out Type? builderType)
     {
-        classes = null;
+        classes?.Clear();
         builderType = null;
 
         if (!TryEvaluateRuntimeChainObject(runtimeRoots, root, segments, out object? value) || value is not ICssBuilder builder)
@@ -526,7 +512,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         builderType = builder.GetType();
 
         string classValue = builder.ToClass();
-        classes = SplitClassList(classValue);
+        SplitClassList(classValue, classes ??= new List<string>());
         return classes.Count > 0;
     }
 
@@ -824,36 +810,19 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         return types.GetValueOrDefault(typeName);
     }
 
-    private static List<string> SplitClassList(string classList)
+    private static void SplitClassList(string classList, List<string> result)
     {
-        var result = new List<string>();
-
-        if (classList.IsNullOrWhiteSpace())
-            return result;
-
-        ReadOnlySpan<char> span = classList.AsSpan();
+        ReadOnlySpan<char> span = classList;
+        var ignored = IgnoredRuntimeClassTokens.GetAlternateLookup<ReadOnlySpan<char>>();
         var i = 0;
-
         while (i < span.Length)
         {
-            while (i < span.Length && char.IsWhiteSpace(span[i]))
-                i++;
-
+            while (i < span.Length && char.IsWhiteSpace(span[i])) i++;
             int start = i;
-
-            while (i < span.Length && !char.IsWhiteSpace(span[i]))
-                i++;
-
-            if (i > start)
-            {
-                string value = span[start..i].ToString();
-
-                if (!IgnoredRuntimeClassTokens.Contains(value))
-                    result.Add(value);
-            }
+            while (i < span.Length && !char.IsWhiteSpace(span[i])) i++;
+            if (i > start && !ignored.Contains(span[start..i]))
+                result.Add(classList.Substring(start, i - start));
         }
-
-        return result;
     }
 
     private static IEnumerable<(string Root, List<ChainSegment> Segments, int Start)> EnumerateFluentChains(string text, Dictionary<string, Type>? runtimeRoots = null)
@@ -1034,19 +1003,19 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
 
     private static bool IsExcluded(string fullPath)
     {
-        return ContainsPathSegment(fullPath, "/bin/") || ContainsPathSegment(fullPath, "/obj/") || ContainsPathSegment(fullPath, "/node_modules/") ||
-               ContainsPathSegment(fullPath, "/.git/") || ContainsPathSegment(fullPath, "/tailwind/");
+        return ContainsPathSegment(fullPath, "/bin/", @"\bin\") || ContainsPathSegment(fullPath, "/obj/", @"\obj\") || ContainsPathSegment(fullPath, "/node_modules/", @"\node_modules\") ||
+               ContainsPathSegment(fullPath, "/.git/", @"\.git\") || ContainsPathSegment(fullPath, "/tailwind/", @"\tailwind\");
     }
 
     private static bool ShouldScanGeneralClassStrings(string file)
     {
-        return ContainsPathSegment(file, "/Components/");
+        return ContainsPathSegment(file, "/Components/", @"\Components\");
     }
 
-    private static bool ContainsPathSegment(string path, string normalizedSegment)
+    private static bool ContainsPathSegment(string path, string normalizedSegment, string windowsSegment)
     {
         return path.Contains(normalizedSegment, StringComparison.OrdinalIgnoreCase) ||
-               path.Contains(normalizedSegment.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase);
+               path.Contains(windowsSegment, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string NormalizeFullPath(string path)
@@ -1522,16 +1491,14 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
 
     private static void AddGeneralClassStrings(ISet<string> target, string text)
     {
-        foreach (Match match in VerbatimStringLiteralRegex()
-                     .Matches(text))
+        for (Match match = VerbatimStringLiteralRegex().Match(text); match.Success; match = match.NextMatch())
         {
             string value = match.Groups["value"]
                                 .Value.Replace("\"\"", "\"", StringComparison.Ordinal);
             AddCandidateClassString(target, value);
         }
 
-        foreach (Match match in RegularStringLiteralRegex()
-                     .Matches(text))
+        for (Match match = RegularStringLiteralRegex().Match(text); match.Success; match = match.NextMatch())
         {
             string value = match.Groups["value"]
                                 .Value.Replace("\\\"", "\"", StringComparison.Ordinal);
