@@ -8,6 +8,7 @@
     <File Path=".github/workflows/publish-package.yml" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Soenneker.Quark.Gen.Tailwind.Manifest.Generator/Soenneker.Quark.Gen.Tailwind.Manifest.Generator.csproj" />
     <Project Path="src/Soenneker.Quark.Gen.Tailwind.Manifest.BuildTasks/Soenneker.Quark.Gen.Tailwind.Manifest.BuildTasks.csproj" />
     <Project Path="src/Soenneker.Quark.Gen.Tailwind.Manifest/Soenneker.Quark.Gen.Tailwind.Manifest.csproj" />
   </Folder>

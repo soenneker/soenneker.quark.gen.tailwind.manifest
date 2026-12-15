@@ -81,6 +81,14 @@ public sealed class QuarkTailwindManifestGeneratorTests : UnitTest
     }
 
     [Test]
+    public void TryEvaluateRuntimeChain_handles_closed_generic_color_palettes()
+    {
+        List<string> classes = EvaluateClasses(("TextColor", []), ("Red", []), ("Is500", []));
+
+        classes.Should().Contain("text-red-500");
+    }
+
+    [Test]
     public void TryEvaluateRuntimeChain_handles_hidden_builder_variant_properties()
     {
         List<string> classes = EvaluateClasses(("TextSize", []), ("OnFocusVisible", []), ("Sm", []));

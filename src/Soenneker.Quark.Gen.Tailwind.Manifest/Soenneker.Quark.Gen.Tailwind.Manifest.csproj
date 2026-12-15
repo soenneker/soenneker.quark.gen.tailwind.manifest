@@ -72,7 +72,7 @@
     </Target>
 
     <ItemGroup>
-        <QuarkTailwindManifestNativeSource Include="../Soenneker.Quark.Gen.Tailwind.Manifest.BuildTasks/**/*.cs;../Soenneker.Quark.Gen.Tailwind.Manifest.BuildTasks/*.csproj" Exclude="../Soenneker.Quark.Gen.Tailwind.Manifest.BuildTasks/bin/**;../Soenneker.Quark.Gen.Tailwind.Manifest.BuildTasks/obj/**" />
+        <QuarkTailwindManifestNativeSource Include="../Soenneker.Quark.Gen.Tailwind.Manifest.BuildTasks/**/*.cs;../Soenneker.Quark.Gen.Tailwind.Manifest.BuildTasks/*.csproj;../Soenneker.Quark.Gen.Tailwind.Manifest.Generator/*.cs;../Soenneker.Quark.Gen.Tailwind.Manifest.Generator/*.csproj" Exclude="../Soenneker.Quark.Gen.Tailwind.Manifest.BuildTasks/bin/**;../Soenneker.Quark.Gen.Tailwind.Manifest.BuildTasks/obj/**" />
     </ItemGroup>
 
     <Target Name="AddBuildTasksOutputToPackage" DependsOnTargets="BuildBuildTasksTool">

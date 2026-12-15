@@ -20,13 +20,8 @@
         <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1019" />
     </ItemGroup>
     <ItemGroup>
+        <ProjectReference Include="../Soenneker.Quark.Gen.Tailwind.Manifest.Generator/Soenneker.Quark.Gen.Tailwind.Manifest.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>
-    <!-- Fluent chains reflect over the known builder library; preserve its callable members. -->
-    <Target Name="PreserveQuarkBuilderAssemblies" BeforeTargets="ComputeIlcCompileInputs;PrepareForILLink" DependsOnTargets="ResolveReferences">
-        <ItemGroup>
-            <TrimmerRootAssembly Include="%(ReferencePath.Filename)" Condition="$([System.String]::Copy('%(ReferencePath.Filename)').StartsWith('Soenneker.Quark.'))" />
-        </ItemGroup>
-    </Target>
     <ItemGroup>
         <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2866" />
     </ItemGroup>
