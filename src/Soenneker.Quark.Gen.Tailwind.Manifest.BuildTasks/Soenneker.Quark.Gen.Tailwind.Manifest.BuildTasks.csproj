@@ -23,6 +23,6 @@
         <ProjectReference Include="../Soenneker.Quark.Gen.Tailwind.Manifest.Generator/Soenneker.Quark.Gen.Tailwind.Manifest.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>
     <ItemGroup>
-        <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2867" />
+        <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2868" />
     </ItemGroup>
 </Project>
