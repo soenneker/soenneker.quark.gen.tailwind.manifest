@@ -12,7 +12,7 @@ internal static partial class BuilderRegistry
         DynamicallyAccessedMemberTypes.PublicNestedTypes;
 
     private static readonly Dictionary<Type, Lazy<RuntimeMethodCache>> _methods = new();
-    private static readonly Dictionary<(Assembly, string), Type> _names = new();
+    private static readonly Dictionary<Assembly, Dictionary<string, Type>> _names = new();
     internal static readonly Dictionary<string, Type> Roots = new(StringComparer.Ordinal);
 
     static BuilderRegistry() => RegisterTypes();
@@ -22,12 +22,16 @@ internal static partial class BuilderRegistry
     private static void Register([DynamicallyAccessedMembers(Members)] Type type)
     {
         _methods.Add(type, new Lazy<RuntimeMethodCache>(() => new RuntimeMethodCache(type)));
-        _names.TryAdd((type.Assembly, type.Name), type);
+        if (!_names.TryGetValue(type.Assembly, out Dictionary<string, Type>? names))
+            _names.Add(type.Assembly, names = new(StringComparer.Ordinal));
+        names.TryAdd(type.Name, type);
         if (type.Assembly == typeof(ICssBuilder).Assembly && type.Namespace == "Soenneker.Quark" && !type.IsNested && !type.IsGenericType)
             Roots[type.Name] = type;
     }
 
-    internal static Type? Find(string name, Assembly assembly) => _names.GetValueOrDefault((assembly, name));
+    internal static Type? Find(ReadOnlySpan<char> name, Assembly assembly) =>
+        _names.TryGetValue(assembly, out Dictionary<string, Type>? names) &&
+        names.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out Type? type) ? type : null;
 
     internal static RuntimeMethodCache? Methods(Type type) => _methods.GetValueOrDefault(type)?.Value;
 }
