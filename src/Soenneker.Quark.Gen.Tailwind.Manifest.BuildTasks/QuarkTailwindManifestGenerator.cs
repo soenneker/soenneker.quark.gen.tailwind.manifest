@@ -196,7 +196,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         if (final.Count > 0 && _logger.IsEnabled(LogLevel.Information))
         {
             int sampleCount = Math.Min(15, final.Count);
-            _logger.LogInformation("Sample class names: {SampleClasses}", string.Join(", ", final.GetRange(0, sampleCount)));
+            _logger.LogInformation("Sample class names: {SampleClasses}", string.Join(", ", System.Runtime.InteropServices.CollectionsMarshal.AsSpan(final)[..sampleCount]));
         }
 
         var sb = new PooledStringBuilder(4096);
@@ -706,32 +706,24 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
     private static bool TryResolveStaticMemberExpression(string expression, Type targetType, out object? value)
     {
         value = null;
-        expression = expression.Trim();
-
-        if (expression.Length == 0)
+        ReadOnlySpan<char> text = expression.AsSpan().Trim();
+        if (text.IsEmpty)
             return false;
 
-        string[] parts = expression.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-        if (parts.Length == 0)
+        // Each nonempty segment after the first needs both a separator and a character.
+        int capacity = text.Length / 2 + 1;
+        Span<Range> parts = capacity <= 64 ? stackalloc Range[capacity] : new Range[capacity];
+        int count = text.Split(parts, '.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (count == 0)
             return false;
 
-        int startIndex = 1;
-        string typeName = parts[0];
+        int root = 0;
+        if (count > 1 && text[parts[0]] is "Quark")
+            root = 1;
+        else if (count > 2 && text[parts[0]] is "Soenneker" && text[parts[1]] is "Quark")
+            root = 2;
 
-        if (string.Equals(typeName, "Quark", StringComparison.Ordinal) && parts.Length > 1)
-        {
-            typeName = parts[1];
-            startIndex = 2;
-        }
-        else if (string.Equals(typeName, "Soenneker", StringComparison.Ordinal) && parts.Length > 2 &&
-                 string.Equals(parts[1], "Quark", StringComparison.Ordinal))
-        {
-            typeName = parts[2];
-            startIndex = 3;
-        }
-
-        Type? type = BuilderRegistry.Find(typeName, targetType.Assembly);
+        Type? type = BuilderRegistry.Find(text[parts[root]].ToString(), targetType.Assembly);
 
         if (type is null)
             return false;
@@ -739,7 +731,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         object? current = null;
         Type currentType = type;
 
-        for (int i = startIndex; i < parts.Length; i++)
+        for (int i = root + 1; i < count; i++)
         {
             const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
 
@@ -747,7 +739,8 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
             if (cache is null)
                 return false;
 
-            PropertyInfo? property = cache.Type.GetProperty(parts[i], flags);
+            string member = text[parts[i]].ToString();
+            PropertyInfo? property = cache.Type.GetProperty(member, flags);
 
             if (property?.GetMethod is not null)
             {
@@ -760,7 +753,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
                 continue;
             }
 
-            FieldInfo? field = cache.Type.GetField(parts[i], flags);
+            FieldInfo? field = cache.Type.GetField(member, flags);
 
             if (field is not null)
             {
