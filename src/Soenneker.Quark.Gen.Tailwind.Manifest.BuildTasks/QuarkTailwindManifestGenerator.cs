@@ -811,11 +811,19 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
                 continue;
             }
 
-            bool capture = runtimeRoots is null ||
-                           runtimeRoots.GetAlternateLookup<ReadOnlySpan<char>>().ContainsKey(text.AsSpan(rootStart, rootEnd - rootStart)) ||
-                           text.AsSpan(rootStart, rootEnd - rootStart).SequenceEqual("Quark") ||
-                           text.AsSpan(rootStart, rootEnd - rootStart).SequenceEqual("Soenneker");
-            List<ChainSegment>? segments = capture ? new List<ChainSegment>(4) : null;
+            ReadOnlySpan<char> root = text.AsSpan(rootStart, rootEnd - rootStart);
+            string? rootName = null;
+            if (runtimeRoots is null)
+                rootName = root.ToString();
+            else if (root.SequenceEqual("Quark"))
+                rootName = "Quark";
+            else if (root.SequenceEqual("Soenneker"))
+                rootName = "Soenneker";
+            else if (runtimeRoots.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(root, out string? key, out _))
+                rootName = root.SequenceEqual(key) ? key : root.ToString();
+
+            bool capture = rootName is not null;
+            List<ChainSegment>? segments = null;
             int end = cursor;
 
             while (cursor < text.Length && text[cursor] == '.')
@@ -828,16 +836,15 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
 
                 int nameStart = cursor;
                 int nameEnd = ReadIdentifier(text, cursor);
-                string? name = capture ? text.Substring(nameStart, nameEnd - nameStart) : null;
                 cursor = SkipWhitespace(text, nameEnd);
                 List<string> args;
 
                 if (cursor < text.Length && text[cursor] == '(')
                 {
-                    if (!TryReadParenthesized(text, cursor, out string? argsText, out int closeIndex, capture))
+                    if (!TryReadParenthesized(text, cursor, out int closeIndex))
                         break;
 
-                    args = capture ? SplitArguments(argsText!) : _emptyArguments;
+                    args = capture ? SplitArguments(text.AsSpan(cursor + 1, closeIndex - cursor - 1)) : _emptyArguments;
                     cursor = closeIndex + 1;
                 }
                 else
@@ -845,27 +852,28 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
                     args = _emptyArguments;
                 }
 
-                segments?.Add(new ChainSegment(name!, args));
+                if (capture)
+                    (segments ??= new List<ChainSegment>(4)).Add(new ChainSegment(text.Substring(nameStart, nameEnd - nameStart), args));
                 end = cursor;
-                cursor = SkipWhitespace(text, cursor);
+                if (cursor < text.Length && char.IsWhiteSpace(text[cursor]))
+                    cursor = SkipWhitespace(text, cursor);
             }
 
-            if (segments is { Count: > 0 })
-                yield return (text.Substring(rootStart, rootEnd - rootStart), segments, rootStart);
+            if (segments is not null)
+                yield return (rootName!, segments, rootStart);
 
             i = Math.Max(i, end - 1);
         }
     }
 
-    private static bool TryReadParenthesized(string text, int openParenIndex, out string? value, out int closeIndex, bool capture = true)
+    private static bool TryReadParenthesized(string text, int openParenIndex, out int closeIndex)
     {
-        value = null;
         closeIndex = -1;
 
-        var depth = 0;
+        var depth = 1;
         var inString = false;
 
-        for (int i = openParenIndex; i < text.Length; i++)
+        for (int i = openParenIndex + 1; i < text.Length; i++)
         {
             char c = text[i];
 
@@ -892,7 +900,6 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
                 continue;
 
             closeIndex = i;
-            value = capture ? text.Substring(openParenIndex + 1, i - openParenIndex - 1) : null;
             return true;
         }
 
@@ -906,7 +913,8 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
 
     private static int ReadIdentifier(string text, int index)
     {
-        int i = index;
+        // The caller already verified the initial character.
+        int i = index + 1;
 
         while (i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] == '_'))
             i++;
@@ -1082,13 +1090,15 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         return value;
     }
 
-    private static List<string> SplitArguments(string args)
+    private static List<string> SplitArguments(ReadOnlySpan<char> args)
     {
+        if (!args.Contains(','))
+        {
+            ReadOnlySpan<char> single = args.Trim();
+            return single.IsEmpty ? _emptyArguments : new List<string>(1) { single.ToString() };
+        }
+
         var results = new List<string>(4);
-
-        if (args.IsNullOrWhiteSpace())
-            return results;
-
         var start = 0;
         var parenDepth = 0;
         var bracketDepth = 0;
@@ -1131,8 +1141,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
                 case ',' when parenDepth == 0 && bracketDepth == 0 && braceDepth == 0:
                 {
                     if (i > start)
-                        results.Add(args.Substring(start, i - start)
-                                        .Trim());
+                        results.Add(args[start..i].Trim().ToString());
 
                     start = i + 1;
                     break;
@@ -1140,14 +1149,9 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
             }
         }
 
-        if (start < args.Length)
-        {
-            string last = args.Substring(start)
-                              .Trim();
-
-            if (last.Length > 0)
-                results.Add(last);
-        }
+        ReadOnlySpan<char> last = args[start..].Trim();
+        if (!last.IsEmpty)
+            results.Add(last.ToString());
 
         return results;
     }
