@@ -134,55 +134,32 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         _logger.LogInformation("Scanning source root {SourceRoot} for project Tailwind classes.", sourceRoot);
 
         var uniqueLines = new HashSet<string>(StringComparer.Ordinal);
-        var totalFilesScanned = 0;
-        var fluentClasses = 0;
         Dictionary<string, Type> runtimeRoots = RuntimeRoots.Value;
-
-        const int batchSize = 8;
-        var pendingReads = new Task<string?>[batchSize];
-        var pendingFiles = new (string File, bool IsRazor)[batchSize];
-        var pendingCount = 0;
-
-        async ValueTask ProcessPending()
+        string[] files = ProjectFileEnumerator.EnumerateByExtensions(sourceRoot, [".cs", ".razor"], cancellationToken)
+            .Where(file => !IsExcluded(file)).ToArray();
+        var byFile = new HashSet<string>?[files.Length];
+        await Parallel.ForAsync(0, files.Length, new ParallelOptions
         {
-            // Bound retained source text and overlap reads while preserving processing order.
-            for (var index = 0; index < pendingCount; index++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                string? text = await pendingReads[index].NoSync();
-                if (text is null)
-                    continue;
-                (string file, bool isRazor) = pendingFiles[index];
-                AddFluentInvocationClasses(file, text, runtimeRoots, uniqueLines, ref fluentClasses);
-            }
-            Array.Clear(pendingReads, 0, pendingCount);
-            Array.Clear(pendingFiles, 0, pendingCount);
-            pendingCount = 0;
-        }
-
-        try
+            MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8),
+            CancellationToken = cancellationToken
+        }, async (index, token) =>
         {
-            foreach (string file in ProjectFileEnumerator.EnumerateByExtensions(sourceRoot, [".cs", ".razor"], cancellationToken))
-            {
-                if (IsExcluded(file))
-                    continue;
+            string file = files[index];
+            bool isRazor = Path.GetExtension(file.AsSpan()).Equals(".razor", StringComparison.OrdinalIgnoreCase);
+            string? text = await TryReadFile(file, isRazor, token).NoSync();
+            if (text is not null)
+                byFile[index] = CollectFluentInvocationClasses(file, text, runtimeRoots);
+        }).NoSync();
 
-                cancellationToken.ThrowIfCancellationRequested();
-                totalFilesScanned++;
-                bool isRazor = Path.GetExtension(file.AsSpan()).Equals(".razor", StringComparison.OrdinalIgnoreCase);
-                pendingFiles[pendingCount] = (file, isRazor);
-                pendingReads[pendingCount++] = TryReadFile(file, isRazor, cancellationToken).AsTask();
-                if (pendingCount == batchSize)
-                    await ProcessPending().NoSync();
-            }
-            if (pendingCount != 0)
-                await ProcessPending().NoSync();
-        }
-        finally
+        // Preserve discovery order for per-file contribution counts.
+        var fluentClasses = 0;
+        for (int i = 0; i < files.Length; i++)
         {
-            // Observe all in-flight reads even when enumeration or parsing fails.
-            if (pendingCount != 0)
-                await Task.WhenAll(new ReadOnlySpan<Task>(pendingReads, 0, pendingCount)).NoSync();
+            if (byFile[i] is not { Count: > 0 } classes)
+                continue;
+            int added = AddManifestClasses(uniqueLines, classes, responsive: false);
+            fluentClasses += added;
+            LogClasses("[Fluent]", files[i], classes, added);
         }
 
         var final = new List<string>(uniqueLines);
@@ -190,7 +167,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
 
         _logger.LogInformation(
             "Project Tailwind manifest scan complete: {FileCount} files scanned, {ClassCount} class names from fluent builder usage only, output {OutputPath}.",
-            totalFilesScanned, final.Count, outputPath);
+            files.Length, final.Count, outputPath);
         _logger.LogInformation("Fluent builder-derived class entries added: {FluentClassCount}.", fluentClasses);
 
         if (final.Count > 0 && _logger.IsEnabled(LogLevel.Information))
@@ -437,8 +414,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         }
     }
 
-    private void AddFluentInvocationClasses(string file, string text, Dictionary<string, Type> runtimeRoots,
-        HashSet<string> uniqueLines, ref int count)
+    private static HashSet<string> CollectFluentInvocationClasses(string file, string text, Dictionary<string, Type> runtimeRoots)
     {
         var classNames = new HashSet<string>(StringComparer.Ordinal);
         List<string>? classes = null;
@@ -452,12 +428,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
                 classNames.Add(className);
         }
 
-        if (classNames.Count == 0)
-            return;
-
-        int added = AddManifestClasses(uniqueLines, classNames, responsive: false);
-        count += added;
-        LogClasses("[Fluent]", file, classNames, added);
+        return classNames;
     }
 
     private static void WarnForNonLiteralTokens(string file, string text, string root, List<ChainSegment> segments, int start,
