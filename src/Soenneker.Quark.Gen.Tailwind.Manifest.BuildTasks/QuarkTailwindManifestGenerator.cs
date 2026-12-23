@@ -287,7 +287,7 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
 
     private async Task<string?> TryResolveSuiteManifestFromProjectReferences(string projectDir, CancellationToken cancellationToken)
     {
-        string? projectFilePath = GetProjectFilePath(projectDir);
+        string? projectFilePath = await GetProjectFilePath(projectDir, cancellationToken).NoSync();
 
         if (projectFilePath.IsNullOrWhiteSpace())
             return null;
@@ -406,14 +406,14 @@ public sealed partial class QuarkTailwindManifestGenerator : IQuarkTailwindManif
         return null;
     }
 
-    private static string? GetProjectFilePath(string projectDir)
+    private async ValueTask<string?> GetProjectFilePath(string projectDir, CancellationToken cancellationToken)
     {
-        string[] projectFiles = Directory.GetFiles(projectDir, "*.csproj", SearchOption.TopDirectoryOnly);
+        List<string> projectFiles = await _directoryUtil.GetFilesByExtension(projectDir, ".csproj", cancellationToken: cancellationToken).NoSync();
 
-        if (projectFiles.Length == 0)
+        if (projectFiles.Count == 0)
             return null;
 
-        if (projectFiles.Length == 1)
+        if (projectFiles.Count == 1)
             return projectFiles[0];
 
         string directoryName = Path.GetFileName(projectDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
